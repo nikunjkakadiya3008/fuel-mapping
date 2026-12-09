@@ -120,3 +120,7 @@ real gap in station coverage along that corridor).
 ```bash
 python manage.py test
 ```
+
+
+# Run Command
+.\venv\Scripts\python.exe manage.py runserver
