@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Fuel-Optimal Route Planner</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root { --border: #d9dde3; --muted: #6b7280; --bg: #f7f8fa; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif; color: #1a1f29; background: var(--bg); }
+    header { padding: 16px 20px; background: #111827; color: #fff; }
+    header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+    header p { margin: 4px 0 0; font-size: 13px; color: #9ca3af; }
+
+    .layout { display: grid; grid-template-columns: 360px 1fr; min-height: calc(100vh - 62px); }
+    @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+
+    .panel { padding: 16px; border-right: 1px solid var(--border); background: #fff; overflow-y: auto; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+    .field input { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px; }
+    button#plan-btn { width: 100%; padding: 10px; border: none; border-radius: 6px; background: #2563eb; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
+    button#plan-btn:disabled { background: #93b4ef; cursor: not-allowed; }
+    button#plan-btn:hover:not(:disabled) { background: #1d4ed8; }
+
+    #message { margin-top: 10px; font-size: 13px; }
+    #message.error { color: #b91c1c; }
+    #message.info { color: var(--muted); }
+
+    #summary { margin-top: 16px; display: none; }
+    .stat-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+    .stat-row span:first-child { color: var(--muted); }
+    .stat-row span:last-child { font-weight: 600; }
+
+    #stops { margin-top: 14px; }
+    #stops h3 { font-size: 13px; color: var(--muted); margin: 0 0 8px; text-transform: uppercase; letter-spacing: .03em; }
+    .stop-card { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; font-size: 13px; }
+    .stop-card .name { font-weight: 600; }
+    .stop-card .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    .stop-card .price { float: right; font-weight: 600; color: #047857; }
+
+    #map { width: 100%; height: 100%; min-height: 400px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Fuel-Optimal Route Planner</h1>
+    <p>Enter a US start and finish location to see the route, recommended fuel stops, and total fuel cost.</p>
+  </header>
+
+  <div class="layout">
+    <div class="panel">
+      <div class="field">
+        <label for="start">Start</label>
+        <input id="start" placeholder="Los Angeles, CA" value="Los Angeles, CA">
+      </div>
+      <div class="field">
+        <label for="finish">Finish</label>
+        <input id="finish" placeholder="New York, NY" value="New York, NY">
+      </div>
+      <button id="plan-btn">Plan Route</button>
+      <div id="message"></div>
+
+      <div id="summary">
+        <div class="stat-row"><span>Distance</span><span id="stat-distance"></span></div>
+        <div class="stat-row"><span>Duration</span><span id="stat-duration"></span></div>
+        <div class="stat-row"><span>Total gallons</span><span id="stat-gallons"></span></div>
+        <div class="stat-row"><span>Total fuel cost</span><span id="stat-cost"></span></div>
+      </div>
+
+      <div id="stops"></div>
+    </div>
+
+    <div id="map"></div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const map = L.map('map').setView([39.5, -98.35], 4); // continental US
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 19,
+      attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, OpenStreetMap contributors',
+    }).addTo(map);
+
+    let routeLayer = null;
+    let markerLayer = L.layerGroup().addTo(map);
+
+    const btn = document.getElementById('plan-btn');
+    const messageEl = document.getElementById('message');
+    const summaryEl = document.getElementById('summary');
+    const stopsEl = document.getElementById('stops');
+
+    function setMessage(text, kind) {
+      messageEl.textContent = text || '';
+      messageEl.className = kind || '';
+    }
+
+    function fmtUSD(n) {
+      return '$' + Number(n).toFixed(2);
+    }
+
+    async function planRoute() {
+      const start = document.getElementById('start').value.trim();
+      const finish = document.getElementById('finish').value.trim();
+      if (!start || !finish) {
+        setMessage('Enter both a start and finish location.', 'error');
+        return;
+      }
+
+      btn.disabled = true;
+      setMessage('Planning route…', 'info');
+      summaryEl.style.display = 'none';
+      stopsEl.innerHTML = '';
+
+      try {
+        const resp = await fetch('/api/route/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ start, finish }),
+        });
+        const data = await resp.json();
+
+        if (!resp.ok) {
+          setMessage(data.error || JSON.stringify(data), 'error');
+          return;
+        }
+
+        setMessage('', '');
+        renderResult(data);
+      } catch (err) {
+        setMessage('Request failed: ' + err, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function renderResult(data) {
+      if (routeLayer) map.removeLayer(routeLayer);
+      markerLayer.clearLayers();
+
+      // GeoJSON coordinates are [lon, lat]; Leaflet wants [lat, lon].
+      const latlngs = data.route_geometry.coordinates.map(([lon, lat]) => [lat, lon]);
+      routeLayer = L.polyline(latlngs, { color: '#2563eb', weight: 4 }).addTo(map);
+      map.fitBounds(routeLayer.getBounds(), { padding: [30, 30] });
+
+      L.marker([data.start.lat, data.start.lon]).addTo(markerLayer).bindPopup('Start: ' + data.start.resolved);
+      L.marker([data.finish.lat, data.finish.lon]).addTo(markerLayer).bindPopup('Finish: ' + data.finish.resolved);
+
+      data.fuel_stops.forEach((stop) => {
+        L.circleMarker([stop.latitude, stop.longitude], {
+          radius: 7, color: '#047857', fillColor: '#10b981', fillOpacity: 0.9,
+        })
+          .addTo(markerLayer)
+          .bindPopup(
+            `<b>#${stop.sequence} ${stop.name}</b><br>${stop.city}, ${stop.state}<br>` +
+            `$${stop.price_per_gallon.toFixed(3)}/gal &middot; mile ${stop.distance_from_start_miles}`
+          );
+      });
+
+      document.getElementById('stat-distance').textContent = data.distance_miles + ' mi';
+      document.getElementById('stat-duration').textContent = data.duration_hours + ' hr';
+      document.getElementById('stat-gallons').textContent = data.total_gallons + ' gal';
+      document.getElementById('stat-cost').textContent = fmtUSD(data.total_fuel_cost_usd);
+      summaryEl.style.display = 'block';
+
+      if (data.fuel_stops.length === 0) {
+        stopsEl.innerHTML = '<h3>Fuel stops</h3><div class="stop-card">No stop needed — destination is within vehicle range.</div>';
+      } else {
+        const cards = data.fuel_stops.map((s) => `
+          <div class="stop-card">
+            <span class="price">$${s.price_per_gallon.toFixed(3)}/gal</span>
+            <div class="name">#${s.sequence} ${s.name}</div>
+            <div class="meta">${s.city}, ${s.state} &middot; mile ${s.distance_from_start_miles}</div>
+          </div>
+        `).join('');
+        stopsEl.innerHTML = '<h3>Fuel stops</h3>' + cards;
+      }
+    }
+
+    btn.addEventListener('click', planRoute);
+    document.getElementById('finish').addEventListener('keydown', (e) => { if (e.key === 'Enter') planRoute(); });
+  </script>
+</body>
+</html>

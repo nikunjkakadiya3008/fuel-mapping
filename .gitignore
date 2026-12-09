@@ -1,0 +1,15 @@
+venv/
+__pycache__/
+*.pyc
+db.sqlite3
+.env
+*.log
+
+# Raw source files used only to build data/city_coords_lookup.csv
+# (large, re-derivable — see data/build_city_lookup.py)
+data/*.zip
+data/*.txt
+
+# Local-only screenshots/scratch files from building this project — not part of the deliverable
+/*.png
+server.log
