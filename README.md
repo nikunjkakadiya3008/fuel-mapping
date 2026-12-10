@@ -8,22 +8,22 @@ and the total fuel cost (vehicle economy: 10 mpg).
 
 - Django 6.1 + Django REST Framework
 - SQLite (bundled fuel price dataset, ~8k stations)
-- [OpenRouteService](https://openrouteservice.org) — free routing + geocoding API (2,000 req/day free tier, no credit card)
+- [OpenRouteService](https://openrouteservice.org) - free routing + geocoding API (2,000 req/day free tier, no credit card)
 
 ## Why OpenRouteService
 
-- One `/v2/directions` call returns the full route geometry, distance, and duration — no per-segment calls needed.
-- A request only ever makes **2–3 external API calls**: geocode start, geocode finish, one directions call. That's the entire runtime call budget — well within the brief's "1 call ideal, 2–3 acceptable."
+- One `/v2/directions` call returns the full route geometry, distance, and duration - no per-segment calls needed.
+- A request only ever makes **2–3 external API calls**: geocode start, geocode finish, one directions call. That's the entire runtime call budget - well within the brief's "1 call ideal, 2–3 acceptable."
 - Free tier, OSM-based data with strong US coverage, no credit card required to sign up.
 
-## Fuel station geocoding — done once, offline, not at request time
+## Fuel station geocoding - done once, offline, not at request time
 
 The provided `fuel-prices-for-be-assessment.csv` has no coordinates, and its
 "Address" column is highway-exit text (e.g. `I-44, EXIT 283 & US-69`), not a
 geocodable street address. Rather than burn thousands of geocoding API calls
 per station, station coordinates are resolved **once, offline**, by joining
 each station's City/State against the free, public-domain **US Census
-Gazetteer** (Places + County Subdivisions files) — no API key, no rate
+Gazetteer** (Places + County Subdivisions files) - no API key, no rate
 limit. That covers ~95% of US rows. The remaining long tail (mostly tiny
 unincorporated communities, plus a few Canadian cities in the source data
 that are outside the US anyway) is filled in with a single rate-limited pass
@@ -32,7 +32,7 @@ over Nominatim (1 req/sec, per its usage policy). The result is committed as
 require re-running any of this.
 
 This means the only geocoding calls made **per API request** are for the
-user-supplied start/finish text — station coordinates are already cached
+user-supplied start/finish text - station coordinates are already cached
 in the database.
 
 Regenerate it if needed: `python data/build_city_lookup.py` (takes ~7 min due to the Nominatim rate limit).
@@ -44,7 +44,7 @@ Regenerate it if needed: `python data/build_city_lookup.py` (takes ~7 min due to
    route polyline (resampled to ~1-mile spacing) to find every station
    within `FUEL_STATION_CORRIDOR_MILES` (default 5mi) of the route, each
    tagged with its distance along the route. This is pure in-memory/DB
-   computation — no external API calls.
+   computation - no external API calls.
 3. Greedily plan stops: starting with a full tank (500mi range, already
    paid for before the trip), whenever the tank would run out before the
    destination, jump to the **cheapest** station reachable within the
@@ -53,7 +53,7 @@ Regenerate it if needed: `python data/build_city_lookup.py` (takes ~7 min due to
 4. Cost = Σ over each leg `(leg miles / mpg) * price at the stop that leg's fuel was bought at`.
 
 This is a simple, explainable heuristic aimed squarely at the brief's
-"optimal mostly means cost effective" — not a full fractional-fill LP/DP
+"optimal mostly means cost effective" - not a full fractional-fill LP/DP
 optimum. See `routeplanner/services/fuel_optimizer.py` for the exact logic
 and reasoning.
 
@@ -108,7 +108,7 @@ Response:
 }
 ```
 
-`route_geometry` is a standard GeoJSON LineString — drop it straight into
+`route_geometry` is a standard GeoJSON LineString - drop it straight into
 Leaflet/Mapbox GL/any map library to render the route and stop markers.
 
 Error responses: `400` (bad input / can't geocode), `502` (routing provider
