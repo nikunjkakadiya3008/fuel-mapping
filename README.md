@@ -1,8 +1,10 @@
 # Fuel-Optimal Route Planner API
 
 Given a start and finish location in the US, returns the driving route, the
-cheapest set of fuel stops needed to cover it (vehicle range: 500 miles),
-and the total fuel cost (vehicle economy: 10 mpg).
+cheapest set of fuel stops needed to cover it, and the total fuel cost.
+Vehicle range (default 500 mi) and fuel economy (default 10 mpg) are
+configurable - via `.env` for the server-wide default, or per-request by
+passing `max_range_miles` / `mpg` in the request body.
 
 ## Stack
 
@@ -45,17 +47,18 @@ Regenerate it if needed: `python data/build_city_lookup.py` (takes ~7 min due to
    within `FUEL_STATION_CORRIDOR_MILES` (default 5mi) of the route, each
    tagged with its distance along the route. This is pure in-memory/DB
    computation - no external API calls.
-3. Greedily plan stops: starting with a full tank (500mi range, already
-   paid for before the trip), whenever the tank would run out before the
-   destination, jump to the **cheapest** station reachable within the
-   remaining range and fill up. Repeat until the destination is within
-   range.
+3. Plan stops with a shortest-path DP: treat the start, every corridor
+   candidate, and the destination as nodes ordered by distance along the
+   route. An edge j -> i is only valid if that gap is within the tank's
+   range (`max_range_miles`, default 500mi, already paid for before the
+   trip), and costs `(leg miles / mpg) * price at j`. The cheapest path
+   from start to destination gives the true cost-minimizing set of stops -
+   not just the cheapest station reachable at each step, since a pricier
+   station near the destination can beat a cheaper one far from it.
 4. Cost = Σ over each leg `(leg miles / mpg) * price at the stop that leg's fuel was bought at`.
 
-This is a simple, explainable heuristic aimed squarely at the brief's
-"optimal mostly means cost effective" - not a full fractional-fill LP/DP
-optimum. See `routeplanner/services/fuel_optimizer.py` for the exact logic
-and reasoning.
+See `routeplanner/services/fuel_optimizer.py` for the exact logic and
+reasoning.
 
 ## Setup
 
@@ -81,6 +84,12 @@ Request:
 {"start": "Los Angeles, CA", "finish": "New York, NY"}
 ```
 
+`max_range_miles` and `mpg` are optional - omit them to use the server's
+`.env` defaults (500 mi / 10 mpg), or pass them to override per request:
+```json
+{"start": "Los Angeles, CA", "finish": "New York, NY", "max_range_miles": 400, "mpg": 12}
+```
+
 Response:
 ```json
 {
@@ -89,7 +98,6 @@ Response:
   "distance_miles": 2789.3,
   "duration_hours": 41.2,
   "vehicle": {"max_range_miles": 500, "mpg": 10},
-  "route_geometry": {"type": "LineString", "coordinates": [[-118.24, 34.05], ...]},
   "fuel_stops": [
     {
       "sequence": 1,
@@ -104,12 +112,14 @@ Response:
     }
   ],
   "total_gallons": 278.93,
-  "total_fuel_cost_usd": 912.47
+  "total_fuel_cost_usd": 912.47,
+  "route_geometry": {"type": "LineString", "coordinates": [[-118.24, 34.05], ...]}
 }
 ```
 
 `route_geometry` is a standard GeoJSON LineString - drop it straight into
 Leaflet/Mapbox GL/any map library to render the route and stop markers.
+Note `fuel_stops` is returned before `route_geometry` in the response.
 
 Error responses: `400` (bad input / can't geocode), `502` (routing provider
 failed), `422` (no combination of known stations can cover the route — a

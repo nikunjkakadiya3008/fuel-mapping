@@ -33,6 +33,8 @@ class RoutePlanView(APIView):
         req.is_valid(raise_exception=True)
         start_text = req.validated_data["start"]
         finish_text = req.validated_data["finish"]
+        max_range_miles = req.validated_data.get("max_range_miles", settings.VEHICLE_MAX_RANGE_MILES)
+        mpg = req.validated_data.get("mpg", settings.VEHICLE_MPG)
 
         try:
             start = ors_client.geocode(start_text)
@@ -55,8 +57,8 @@ class RoutePlanView(APIView):
             plan = plan_fuel_stops(
                 candidates,
                 total_distance_miles=route["distance_miles"],
-                max_range_miles=settings.VEHICLE_MAX_RANGE_MILES,
-                mpg=settings.VEHICLE_MPG,
+                max_range_miles=max_range_miles,
+                mpg=mpg,
             )
         except RouteInfeasibleError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
@@ -83,12 +85,12 @@ class RoutePlanView(APIView):
                 "distance_miles": round(route["distance_miles"], 1),
                 "duration_hours": round(route["duration_seconds"] / 3600, 2),
                 "vehicle": {
-                    "max_range_miles": settings.VEHICLE_MAX_RANGE_MILES,
-                    "mpg": settings.VEHICLE_MPG,
+                    "max_range_miles": max_range_miles,
+                    "mpg": mpg,
                 },
-                "route_geometry": {"type": "LineString", "coordinates": coordinates},
                 "fuel_stops": fuel_stops,
                 "total_gallons": plan["total_gallons"],
                 "total_fuel_cost_usd": plan["total_fuel_cost"],
+                "route_geometry": {"type": "LineString", "coordinates": coordinates},
             }
         )
